@@ -3,6 +3,8 @@
  * Works with LiveKit room names minted at invite time.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { RoomServiceClient } from "livekit-server-sdk";
+import { liveKitEnv } from "@/lib/livekit/config";
 import { sendFcmCall, sendVoipCall } from "@/lib/push/native";
 import { getSql } from "@/lib/db";
 import { sendExpoPush } from "@/lib/push/expo";
@@ -109,53 +111,99 @@ async function expireRinging(scope?: { callId?: string; profileId?: string }) {
   }
 }
 
-async function pushCall(profileId: string, body: string, data: Record<string, unknown>) {
+/** What happened to a call push, phone by phone: kept on the call so a call that never rang can be explained. */
+type PushReport = { tokens: number; voip: string[]; fcm: string[]; notified: number; fallback: string[] };
+
+async function pushCall(profileId: string, body: string, data: Record<string, unknown>): Promise<PushReport> {
   const all = await listPushTokens(profileId);
+  const report: PushReport = { tokens: all.length, voip: [], fcm: [], notified: 0, fallback: [] };
   // One pass per language: a phone set to English gets the English text.
   const groups = byLang(all);
   for (const [lang, tokens] of [["fr", groups.fr], ["en", groups.en]] as const) {
-    if (tokens.length) await pushCallTo(tokens, lang === "en" ? pushEn(body) : body, data);
+    if (!tokens.length) continue;
+    const part = await pushCallTo(tokens, lang === "en" ? pushEn(body) : body, data);
+    report.voip.push(...part.voip);
+    report.fcm.push(...part.fcm);
+    report.notified += part.notified;
+    report.fallback.push(...part.fallback);
   }
+  return report;
 }
 
 async function pushCallTo(tokens: { token: string; platform: string; kind: string }[], body: string, data: Record<string, unknown>) {
-  const expoTokens = tokens
-    .filter((t) => t.kind === "expo" || t.token.startsWith("ExponentPushToken"))
-    .map((t) => t.token);
+  const isExpo = (t: { token: string; kind: string }) => t.kind === "expo" || t.token.startsWith("ExponentPushToken");
   const fcm = tokens.filter((t) => t.kind === "fcm" || t.kind === "fcm-e2e").map((t) => t.token);
   const voip = tokens.filter((t) => t.kind === "voip").map((t) => t.token);
   const ring = data.action === "ring";
   const flat = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? "")]));
-  const jobs: Promise<unknown>[] = [];
-  // iPhone with VoIP: the CallKit screen replaces the visible "ring" notification.
-  // Native call screens replace the "ring" notification: CallKit (iPhone VoIP), full-screen call (Android FCM).
+  const out = { voip: [] as string[], fcm: [] as string[], notified: 0, fallback: [] as string[] };
+  const notify = (targets: string[]) =>
+    targets.length
+      ? sendExpoPush(targets, {
+          title: "WIPP",
+          body,
+          priority: "high",
+          channelId: "incoming_calls",
+          categoryId: "incoming_call",
+          collapseId: String(data.eventId || data.inviteId || "call"),
+          data,
+        }).then((r) => {
+          out.notified += r.sent;
+          return r.invalidTokens.length ? disablePushTokens(r.invalidTokens) : undefined;
+        })
+      : Promise.resolve(undefined);
+  // Native call screens replace the visible "ring" notification: CallKit (iPhone VoIP), full-screen call (Android FCM).
   const nativeRing = new Set<string>([...(voip.length ? ["ios"] : []), ...(fcm.length ? ["android"] : [])]);
-  const expoTargets = ring
-    ? tokens.filter((t) => (t.kind === "expo" || t.token.startsWith("ExponentPushToken")) && !nativeRing.has(t.platform)).map((t) => t.token)
-    : expoTokens;
-  if (expoTargets.length) {
-    jobs.push(
-      sendExpoPush(expoTargets, {
-        title: "WIPP",
-        body,
-        priority: "high",
-        channelId: "incoming_calls",
-        categoryId: "incoming_call",
-        collapseId: String(data.eventId || data.inviteId || "call"),
-        data,
-      }).then((r) => (r.invalidTokens.length ? disablePushTokens(r.invalidTokens) : undefined)),
-    );
-  }
+  const jobs: Promise<unknown>[] = [notify(tokens.filter((t) => isExpo(t) && !(ring && nativeRing.has(t.platform))).map((t) => t.token))];
+  let fcmSent = 0;
+  let voipSent = 0;
   if (fcm.length) {
-    jobs.push(sendFcmCall(fcm, { ...flat, body }).then((r) => (r.invalid.length ? disablePushTokens(r.invalid) : undefined)));
+    jobs.push(
+      sendFcmCall(fcm, { ...flat, body }).then((r) => {
+        fcmSent = r.sent;
+        out.fcm = r.statuses;
+        return r.invalid.length ? disablePushTokens(r.invalid) : undefined;
+      }),
+    );
   }
   // "ring" opens CallKit; "cancel" (caller hung up before an answer) is reported then ended at once
   // natively, so a phone ringing with WIPP closed stops. Other actions stay off VoIP: they would make
   // the receiving iPhone flash an incoming-call screen.
   if (voip.length && (ring || data.action === "cancel")) {
-    jobs.push(sendVoipCall(voip, { ...flat, body, uuid: callUuid(String(data.inviteId || data.eventId || "")) }).then((r) => (r.invalid.length ? disablePushTokens(r.invalid) : undefined)));
+    jobs.push(
+      sendVoipCall(voip, { ...flat, body, uuid: callUuid(String(data.inviteId || data.eventId || "")) }).then((r) => {
+        voipSent = r.sent;
+        out.voip = r.statuses;
+        return r.invalid.length ? disablePushTokens(r.invalid) : undefined;
+      }),
+    );
   }
   await Promise.allSettled(jobs);
+  // The native call screen could not be reached on any phone of that kind (address refused, Apple or
+  // Google unreachable): send the ordinary notification instead of letting the call ring into nothing.
+  if (ring) {
+    const lost = [...(voip.length && !voipSent ? ["ios"] : []), ...(fcm.length && !fcmSent ? ["android"] : [])];
+    if (lost.length) {
+      out.fallback = lost;
+      await notify(tokens.filter((t) => isExpo(t) && lost.includes(t.platform)).map((t) => t.token)).catch(() => undefined);
+    }
+  }
+  return out;
+}
+
+/** Keeps the push result on the call (best effort: the column comes with migration 0075). */
+async function savePushReport(callId: string, report: PushReport | null) {
+  if (!report) return;
+  const line = JSON.stringify(report).slice(0, 900);
+  if (!report.tokens || report.fallback.length || [...report.voip, ...report.fcm].some((x) => x !== "200")) {
+    console.warn("[wipp-call] ring delivery", callId, line);
+  }
+  try {
+    const sql = await getSql();
+    await sql`update wipp_call_invites set push_report = ${line} where id = ${callId}`;
+  } catch {
+    /* migration 0075 not applied yet */
+  }
 }
 
 /** Stable UUID for CallKit, derived from the WIPP call id. */
@@ -405,13 +453,15 @@ export async function createCallInvite(input: {
       where status = 'accepted' and ended_at is null and created_at < now() - interval '4 hours'
         and (caller_id = ${calleeId} or callee_id = ${calleeId})
     `;
-    const busy = await sqlBusy<{ id: string }>`
-      select id from wipp_call_invites
+    const open = await sqlBusy<{ id: string; room_name: string; answered_sec: number | null }>`
+      select id, room_name, extract(epoch from (now() - answered_at))::int as answered_sec from wipp_call_invites
       where status = 'accepted' and ended_at is null and created_at >= now() - interval '4 hours'
         and (caller_id = ${calleeId} or callee_id = ${calleeId})
-      limit 1
+      limit 5
     `;
-    if (busy[0]) {
+    // « Occupé » only when that person is really in the room of one of these calls: a hang-up lost when
+    // the app was closed must not make someone unreachable for hours.
+    if (open.length && (await stillInCall(calleeId, open))) {
       const id = uid("call");
       const expiresAt = new Date(Date.now() + 60_000);
       await sqlBusy`
@@ -464,7 +514,7 @@ export async function createCallInvite(input: {
 
   // Fire Expo push to callee devices (best-effort)
   const label = kind === "video" ? "Appel vidéo WIPP" : "Appel audio WIPP";
-  await pushCall(calleeId, `${dto.caller.displayName} vous appelle · ${label}`, {
+  const report = await pushCall(calleeId, `${dto.caller.displayName} vous appelle · ${label}`, {
     type: "call",
     eventId: dto.id,
     inviteId: dto.id,
@@ -473,7 +523,11 @@ export async function createCallInvite(input: {
     action: "ring",
     // The phone ends the ringing screen by itself at this time if no "cancel" arrives (network lost…).
     expiresAt: dto.expiresAt,
-  }).catch((err) => console.warn("[wipp-call] push", err));
+  }).catch((err) => {
+    console.warn("[wipp-call] push", err);
+    return null;
+  });
+  await savePushReport(dto.id, report);
 
   return dto;
 }
@@ -785,6 +839,58 @@ export async function activeGroupCall(meId: string, chatId: string) {
   };
 }
 
+/** People really connected to a call room right now, by profile id — or null when LiveKit cannot be asked. */
+async function peopleInRoom(roomName: string): Promise<Set<string> | null> {
+  const env = liveKitEnv();
+  if (!env.configured || !env.url || !env.apiKey || !env.apiSecret) return null;
+  try {
+    const rs = new RoomServiceClient(env.url.replace(/^wss:/, "https:").replace(/^ws:/, "http:"), env.apiKey, env.apiSecret);
+    const room = roomName.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+    const list = await Promise.race([
+      rs.listParticipants(room),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000)),
+    ]);
+    return new Set(list.map((p) => p.identity));
+  } catch (err) {
+    // An empty room no longer exists on LiveKit: nobody is in it.
+    const e = err as { status?: number; code?: string; message?: string };
+    if (e?.status === 404 || e?.code === "not_found" || /not.?found|does not exist/i.test(String(e?.message ?? err))) return new Set();
+    return null;
+  }
+}
+
+function roomIdentity(profileId: string) {
+  return `p_${profileId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40)}`;
+}
+
+/** Someone who just accepted needs a few seconds to reach the room: not « gone » before this. */
+const JOIN_GRACE_SEC = 45;
+
+/**
+ * Calls still « accepted » for this person although they are no longer in the room (hang-up lost: app
+ * closed, network cut). Those are closed here, so the person is not shown « dans l'appel » or « occupé »
+ * for hours. Returns true when the person is really in one of these calls (or when it cannot be checked).
+ */
+async function stillInCall(profileId: string, rows: { id: string; room_name: string; answered_sec: number | null }[], keepId?: string) {
+  const sql = await getSql();
+  const rooms = new Map<string, Set<string> | null>();
+  let live = false;
+  for (const row of rows) {
+    if (row.id === keepId || row.answered_sec == null || row.answered_sec < JOIN_GRACE_SEC) {
+      live = true;
+      continue;
+    }
+    if (!rooms.has(row.room_name)) rooms.set(row.room_name, await peopleInRoom(row.room_name));
+    const present = rooms.get(row.room_name);
+    if (!present || present.has(roomIdentity(profileId))) {
+      live = true;
+      continue;
+    }
+    await sql`update wipp_call_invites set status = 'ended', ended_at = now() where id = ${row.id} and status = 'accepted' and ended_at is null`;
+  }
+  return live;
+}
+
 /** Most people in one call started as a one-to-one call and grown with « Ajouter ». */
 /** One-to-one call with people added: up to 10 people. Group calls: up to 50 people at once. */
 const MAX_IN_CALL = 10;
@@ -805,20 +911,48 @@ export async function addToCallInvite(input: { meId: string; callId: string; pee
   const peerId = await resolvePeerId(input.peerUsername, input.peerId);
   if (peerId === input.meId) throw new WippHttpError(400, "self_call", "Tu es déjà dans l’appel.");
   await assertNotBlocked(input.meId, peerId);
-  // People already in this room (talking or being called).
+  const kind = call.kind === "video" ? "video" : "audio";
+  const label = kind === "video" ? "Appel vidéo WIPP" : "Appel audio WIPP";
+  // This person's open calls: the ones in this room, and any other call that would make them « occupé ».
+  const theirs = await sql<{ id: string; room_name: string; status: string; caller_id: string; answered_sec: number | null }>`
+    select id, room_name, status, caller_id, extract(epoch from (now() - answered_at))::int as answered_sec
+    from wipp_call_invites
+    where ended_at is null and (caller_id = ${peerId} or callee_id = ${peerId})
+      and ((status = 'accepted' and created_at >= now() - interval '4 hours')
+        or (status = 'ringing' and expires_at > now() and room_name = ${call.room_name}))`;
+  const here = theirs.filter((r) => r.room_name === call.room_name);
+  // Already being called for this call: ring that same call again instead of answering « déjà dans l'appel »
+  // (the first ring may never have reached the phone).
+  const ringing = here.find((r) => r.status === "ringing");
+  if (ringing) {
+    const again = await getCallInvite(ringing.id);
+    if (again) {
+      const report = await pushCall(peerId, `${again.caller.displayName} t’ajoute à un appel · ${label}`, {
+        type: "call",
+        eventId: again.id,
+        inviteId: again.id,
+        kind,
+        callerName: `@${again.caller.username}`,
+        action: "ring",
+        expiresAt: again.expiresAt,
+      }).catch(() => null);
+      await savePushReport(again.id, report);
+      return again;
+    }
+  }
+  // « Accepted » in the database is not proof: the room itself says who is really there.
+  if (await stillInCall(peerId, here.filter((r) => r.status === "accepted"), input.callId)) {
+    throw new WippHttpError(409, "already_in_call", "Cette personne est déjà dans l’appel.");
+  }
+  if (await stillInCall(peerId, theirs.filter((r) => r.status === "accepted" && r.room_name !== call.room_name))) {
+    throw new WippHttpError(409, "busy", "Cette personne est déjà en appel.");
+  }
+  // Room size, counted the same way: people talking or being called.
   const people = await sql<{ id: string }>`
     select distinct p as id from wipp_call_invites, unnest(array[caller_id, callee_id]) as p
     where room_name = ${call.room_name} and ended_at is null
       and (status = 'accepted' or (status = 'ringing' and expires_at > now()))`;
-  const ids = new Set(people.map((r) => r.id));
-  if (ids.has(peerId)) throw new WippHttpError(409, "already_in_call", "Cette personne est déjà dans l’appel.");
-  if (ids.size >= MAX_IN_CALL) throw new WippHttpError(409, "call_full", `Un appel peut réunir ${MAX_IN_CALL} personnes au maximum.`);
-  const busy = await sql<{ id: string }>`
-    select id from wipp_call_invites
-    where status = 'accepted' and ended_at is null and created_at >= now() - interval '4 hours'
-      and (caller_id = ${peerId} or callee_id = ${peerId}) limit 1`;
-  if (busy[0]) throw new WippHttpError(409, "busy", "Cette personne est déjà en appel.");
-  const kind = call.kind === "video" ? "video" : "audio";
+  if (people.length >= MAX_IN_CALL) throw new WippHttpError(409, "call_full", `Un appel peut réunir ${MAX_IN_CALL} personnes au maximum.`);
   const id = uid("call");
   const expiresAt = new Date(Date.now() + 60_000);
   await sql`
@@ -826,8 +960,7 @@ export async function addToCallInvite(input: { meId: string; callId: string; pee
     values (${id}, ${input.meId}, ${peerId}, ${kind}, ${call.room_name}, ${"ringing"}, ${expiresAt.toISOString()})`;
   const dto = await getCallInvite(id);
   if (!dto) throw new WippHttpError(500, "invite_failed", "Impossible d’ajouter cette personne.");
-  const label = kind === "video" ? "Appel vidéo WIPP" : "Appel audio WIPP";
-  await pushCall(peerId, `${dto.caller.displayName} t’ajoute à un appel · ${label}`, {
+  const report = await pushCall(peerId, `${dto.caller.displayName} t’ajoute à un appel · ${label}`, {
     type: "call",
     eventId: dto.id,
     inviteId: dto.id,
@@ -835,7 +968,11 @@ export async function addToCallInvite(input: { meId: string; callId: string; pee
     callerName: `@${dto.caller.username}`,
     action: "ring",
     expiresAt: dto.expiresAt,
-  }).catch((err) => console.warn("[wipp-call] push add", err));
+  }).catch((err) => {
+    console.warn("[wipp-call] push add", err);
+    return null;
+  });
+  await savePushReport(dto.id, report);
   return dto;
 }
 

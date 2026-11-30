@@ -48,22 +48,30 @@ async function fcmAccessToken(sa: ServiceAccount) {
 /** Returns tokens FCM says are dead. */
 export async function sendFcmCall(tokens: string[], data: Record<string, string>) {
   const sa = serviceAccount();
-  if (!sa || !tokens.length) return { sent: 0, invalid: [] as string[] };
+  if (!tokens.length) return { sent: 0, invalid: [] as string[], statuses: [] as string[] };
+  if (!sa) return { sent: 0, invalid: [] as string[], statuses: ["no_fcm_key"] };
   const access = await fcmAccessToken(sa);
   const invalid: string[] = [];
+  const statuses: string[] = [];
   let sent = 0;
   await Promise.all(
     tokens.map(async (token) => {
-      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { token, data, android: { priority: "HIGH", ttl: "30s" } } }),
-      });
-      if (res.ok) sent += 1;
-      else if (res.status === 404 || res.status === 400) invalid.push(token);
+      try {
+        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ message: { token, data, android: { priority: "HIGH", ttl: "30s" } } }),
+          signal: AbortSignal.timeout(8000),
+        });
+        statuses.push(String(res.status));
+        if (res.ok) sent += 1;
+        else if (res.status === 404 || res.status === 400) invalid.push(token);
+      } catch {
+        statuses.push("network");
+      }
     }),
   );
-  return { sent, invalid };
+  return { sent, invalid, statuses };
 }
 
 let apnsJwt: { value: string; at: number } | null = null;
@@ -82,9 +90,31 @@ async function apnsAuth() {
 }
 
 function apnsPost(host: string, token: string, jwt: string, body: string) {
-  return new Promise<number>((resolve) => {
+  return new Promise<{ status: number; reason: string }>((resolve) => {
+    let done = false;
+    let status = 0;
+    let text = "";
     const client = connect(`https://${host}`);
-    client.on("error", () => resolve(0));
+    const finish = (fallback: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        client.close();
+      } catch {
+        /* already closed */
+      }
+      let reason = status === 200 ? "" : fallback;
+      try {
+        if (text) reason = String((JSON.parse(text) as { reason?: string }).reason || reason);
+      } catch {
+        /* no JSON body */
+      }
+      resolve({ status, reason });
+    };
+    // A stuck connection must not hold the whole call request.
+    const timer = setTimeout(() => finish("timeout"), 8000);
+    client.on("error", () => finish("network"));
     const req = client.request({
       ":method": "POST",
       ":path": `/3/device/${token}`,
@@ -95,39 +125,37 @@ function apnsPost(host: string, token: string, jwt: string, body: string) {
       "apns-expiration": "0",
       "content-type": "application/json",
     });
-    let status = 0;
     req.on("response", (h) => {
       status = Number(h[":status"]) || 0;
     });
-    req.on("data", () => undefined);
-    req.on("end", () => {
-      client.close();
-      resolve(status);
+    req.on("data", (chunk) => {
+      text += String(chunk);
     });
-    req.on("error", () => {
-      client.close();
-      resolve(0);
-    });
+    req.on("end", () => finish(""));
+    req.on("error", () => finish("network"));
     req.end(body);
   });
 }
 
 /** VoIP push; tries production then sandbox (TestFlight/App Store vs Xcode builds). */
 export async function sendVoipCall(tokens: string[], payload: Record<string, unknown>) {
+  if (!tokens.length) return { sent: 0, invalid: [] as string[], statuses: [] as string[] };
   const jwt = await apnsAuth();
-  if (!jwt || !tokens.length) return { sent: 0, invalid: [] as string[] };
+  if (!jwt) return { sent: 0, invalid: [] as string[], statuses: ["no_apns_key"] };
   const body = JSON.stringify(payload);
   const invalid: string[] = [];
+  const statuses: string[] = [];
   let sent = 0;
   await Promise.all(
     tokens.map(async (token) => {
-      let status = await apnsPost("api.push.apple.com", token, jwt, body);
-      if (status === 400 || status === 410) status = await apnsPost("api.sandbox.push.apple.com", token, jwt, body);
-      if (status === 200) sent += 1;
-      else if (status === 410) invalid.push(token);
+      let res = await apnsPost("api.push.apple.com", token, jwt, body);
+      if (res.status === 400 || res.status === 410) res = await apnsPost("api.sandbox.push.apple.com", token, jwt, body);
+      statuses.push(res.status === 200 ? "200" : `${res.status}${res.reason ? `:${res.reason}` : ""}`);
+      if (res.status === 200) sent += 1;
+      else if (res.status === 410) invalid.push(token);
     }),
   );
-  return { sent, invalid };
+  return { sent, invalid, statuses };
 }
 
 /** Visible APNs notification (messages, requests). Custom data goes under "body" for expo-notifications. */
