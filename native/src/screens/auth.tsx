@@ -10,6 +10,7 @@ import { ArrowRight, Camera, Check, ChevronDown, ChevronLeft, Pencil } from "luc
 import { signinOtp, signupPhone, usernameAvailable } from "../lib/auth-api";
 import {
   clearPending,
+  continueAsSignup,
   getVerifiedSignup,
   pendingMode,
   pendingPhone,
@@ -651,7 +652,7 @@ export function PhoneEntryScreen() {
       return;
     }
     setBusy(true);
-    const smsError = await startPhoneCode(normalized, "signup");
+    const smsError = await startPhoneCode(normalized, "signup", undefined, country.id);
     setBusy(false);
     if (smsError) {
       setError(smsError);
@@ -779,7 +780,7 @@ export function LoginScreen() {
       return;
     }
     setBusy(true);
-    const smsErr = await startPhoneCode(e164, "signin");
+    const smsErr = await startPhoneCode(e164, "signin", undefined, country.id);
     setBusy(false);
     if (smsErr) {
       setError(smsErr);
@@ -914,9 +915,20 @@ export function SmsReferenceScreen() {
     return () => clearTimeout(id);
   }, [seconds]);
 
+  // A fast double tap ran validate() twice before « busy » was drawn: the 2nd check found the code already used.
+  const validating = useRef(false);
   async function validate() {
     Keyboard.dismiss();
-    if (code.length !== 6 || busy) return;
+    if (code.length !== 6 || busy || validating.current) return;
+    validating.current = true;
+    try {
+      await runValidate();
+    } finally {
+      validating.current = false;
+    }
+  }
+
+  async function runValidate() {
     setBusy(true);
     setError("");
     setNoAccount(null);
@@ -938,9 +950,13 @@ export function SmsReferenceScreen() {
           return;
         }
         if ("noAccount" in res && res.noAccount) {
+          // « Se connecter » with a new number: the code is accepted, so go straight to creating the profile.
+          // (Before: a small red message, and tapping « Continuer » again checked the used code → « Code expiré ».)
+          continueAsSignup(phone);
+          useWippStore.setState((s) => ({ pendingSignup: { ...s.pendingSignup, phone, mode: "signup" } }));
           setBusy(false);
-          setNoAccount({ phone });
-          setError(res.error);
+          push({ name: "profile-reference" });
+          Alert.alert(tr("Bienvenue sur WIPP"), tr("Ce numéro n’a pas encore de compte. Crée ton profil pour commencer."));
           return;
         }
         setError("error" in res ? res.error : tr("Connexion impossible."));
