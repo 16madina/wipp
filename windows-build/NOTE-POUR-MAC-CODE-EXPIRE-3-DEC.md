@@ -49,3 +49,9 @@ Traductions : 3 textes ajoutés (`scripts/i18n-fr-list.json` 2351-2353, `scripts
 3. Double appui rapide sur « Continuer » : pas de « Code expiré ».
 
 Suggestion côté serveur (pas fait) : un message plus clair pour le 404 Twilio, par exemple « Ce code n'est plus valide (déjà utilisé, trop d'essais ou plus de 10 minutes). Demande un nouveau code. »
+
+## Autre correction : build Android cassé par `f7dd16c` (WebP)
+
+Le build Android échouait sur `mergeReleaseResources` avec « Duplicate resources » (960 erreurs). La régénération de `src/generated/raster.ts` faite dans `f7dd16c` avait ajouté des alias `.png` qui pointent vers la version `.webp`, alors qu'un `.jpg` du même nom existe et qu'il est déjà dans la liste. Exemples : `"avatars/adama.png": require(".../avatars/adama.webp")` à côté de `adama.jpg`, ou `media/apt`, `onboarding/01-tap`, `brand/wipp-boot`. Sur Android, `adama.jpg` et `adama.webp` deviennent la même ressource `assets_wipp_avatars_adama`, ce qui fait échouer le build. C'est le même problème que `d05412e` du 5 octobre, sur 42 images.
+
+Corrigé : ces 42 alias pointent maintenant vers le `.jpg` déjà utilisé (même image, aucun changement visible). **Si tu régénères `raster.ts`, garde une seule image par nom**, comme le fait `gen-assets.mjs` depuis `d05412e`.
