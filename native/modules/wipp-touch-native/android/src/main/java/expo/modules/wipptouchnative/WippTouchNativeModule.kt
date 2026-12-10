@@ -1,5 +1,6 @@
 package expo.modules.wipptouchnative
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.Sensor
@@ -50,6 +51,31 @@ class WippTouchNativeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("WippTouchNative")
+
+    // Event app icons: « .WippIcon_<key> » launcher aliases declared in the manifest (one enabled at a time).
+    AsyncFunction("setAppIcon") { key: String? ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      val aliases = iconAliases(ctx)
+      val wanted = ctx.packageName + ".WippIcon_" + (key ?: "default")
+      if (aliases.none { it == wanted }) return@AsyncFunction false
+      val pm = ctx.packageManager
+      // Enable the new entry first, so the launcher never sees the app without one.
+      pm.setComponentEnabledSetting(ComponentName(ctx.packageName, wanted), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+      for (a in aliases) {
+        if (a != wanted) pm.setComponentEnabledSetting(ComponentName(ctx.packageName, a), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+      }
+      true
+    }
+
+    AsyncFunction("getAppIcon") {
+      val ctx = appContext.reactContext ?: return@AsyncFunction "default"
+      val pm = ctx.packageManager
+      val on = iconAliases(ctx).firstOrNull {
+        val st = pm.getComponentEnabledSetting(ComponentName(ctx.packageName, it))
+        st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && it.endsWith(".WippIcon_default"))
+      }
+      on?.substringAfter(".WippIcon_") ?: "default"
+    }
     Events("onBump", "onUwbDistance", "onUwbState")
 
     Function("getCapabilities") {
@@ -216,4 +242,16 @@ class BumpDetector(thresholdG: Double, maxDurMs: Double) {
     lastFired = peakAt
     return mapOf("at" to peakAt, "peak" to peak, "durMs" to dur, "energy" to energy / 1000.0)
   }
+}
+
+/** Names of the launcher aliases of the event icons (empty in a build made before they existed). */
+@Suppress("DEPRECATION")
+private fun iconAliases(ctx: Context): List<String> = try {
+  val flags = PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS
+  ctx.packageManager.getPackageInfo(ctx.packageName, flags).activities
+    ?.map { it.name }
+    ?.filter { it.startsWith(ctx.packageName + ".WippIcon_") }
+    ?: emptyList()
+} catch (_: Throwable) {
+  emptyList()
 }

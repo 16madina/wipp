@@ -1,10 +1,11 @@
 import { WippBadge } from "../components/WippBadge";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Image, ScrollView, Text, TextInput, View } from "react-native";
 import { Avatar } from "../components/Avatar";
 import { Sheet } from "../components/card-editor-parts";
 import { Btn, Chip, Empty, GlassHeader, Header, Press, ScreenRoot, SearchField } from "../components/ui";
 import { wippApi } from "../lib/proximity/wipp-session";
+import { APP_ICONS, applyAppIconNow, type AppIconKey } from "../lib/app-icon";
 import { useWippStore } from "../lib/store";
 import { colors, accentA, whiteA } from "../theme";
 import { tr, trLocale } from "../lib/tr";
@@ -47,7 +48,7 @@ const REPORT_TYPE: Record<string, string> = {
 };
 const REPORT_STATUS: Record<string, string> = { get open() { return tr("ouvert"); }, get resolved() { return tr("traité"); }, get dismissed() { return tr("classé"); } };
 type Template = { id: string; label: string; title: string; body: string };
-type Tab = "stats" | "referrers" | "users" | "messages" | "reports" | "suspended" | "push" | "audit";
+type Tab = "stats" | "referrers" | "users" | "messages" | "reports" | "suspended" | "push" | "icon" | "audit";
 
 const api = <T,>(path: string, body?: unknown, method?: string) =>
   wippApi<T>(`staff/${path}`, body === undefined ? { method: method ?? "GET" } : { method: method ?? "POST", body: JSON.stringify(body) });
@@ -90,6 +91,7 @@ export function AdminScreen() {
           ["reports", tr("🚩 Signalements")],
           ["suspended", tr("⛔ Suspendus")],
           ["push", tr("🔔 Notifications")],
+          ["icon", tr("🎨 Icône")],
           ["audit", tr("🧾 Journal")],
         ]
       : [
@@ -118,6 +120,7 @@ export function AdminScreen() {
           {tab === "reports" ? <ReportsTab /> : null}
           {tab === "suspended" ? <SuspendedTab /> : null}
           {tab === "push" ? <PushTab /> : null}
+          {tab === "icon" ? <IconTab /> : null}
           {tab === "audit" ? <AuditTab /> : null}
         </ScrollView>
       )}
@@ -639,6 +642,87 @@ const ACTIONS: Record<string, string> = {
   get push_template_saved() { return tr("Modèle de notification enregistré"); },
   get admin_phone_linked() { return tr("Numéro admin modifié"); },
 };
+
+/** Home-screen icon of every WIPP app: the images are inside the build, the admin only picks one. */
+function IconTab() {
+  type State = { icon: string; until: string | null; live: string };
+  const [state, setState] = useState<State | null>(null);
+  const [pick, setPick] = useState<AppIconKey>("default");
+  const [until, setUntil] = useState("");
+  const [saving, setSaving] = useState(false);
+  const show = (r: State) => {
+    setState(r);
+    setPick((r.icon in APP_ICONS ? r.icon : "default") as AppIconKey);
+    setUntil("");
+  };
+  useEffect(() => {
+    void api<State>("app-icon").then(show).catch(fail);
+  }, []);
+  const save = () => {
+    setSaving(true);
+    void api<State>("app-icon", { icon: pick, until: until.trim() || null }, "PUT")
+      .then((r) => {
+        show(r);
+        void applyAppIconNow(r.live);
+        Alert.alert(tr("Icône"), tr("C’est enregistré. Chaque téléphone change d’icône à la prochaine ouverture de WIPP."));
+      })
+      .catch(fail)
+      .finally(() => setSaving(false));
+  };
+  if (!state) return <ActivityIndicator color={colors.accent} />;
+  const live = APP_ICONS[(state.live in APP_ICONS ? state.live : "default") as AppIconKey];
+  return (
+    <>
+      <Card>
+        <Text style={{ color: colors.muted, fontSize: 12 }}>{tr("Icône affichée en ce moment")}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Image source={live.image} style={{ width: 56, height: 56, borderRadius: 13 }} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.fg, fontSize: 16, fontWeight: "700" }}>{tr(live.label)}</Text>
+            {state.until && state.live !== "default" ? (
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{tr("Jusqu’au {0}, puis retour à l’icône normale", when(Date.parse(state.until)))}</Text>
+            ) : null}
+          </View>
+        </View>
+      </Card>
+      <Card>
+        <Text style={{ color: colors.fg, fontSize: 15, fontWeight: "700" }}>{tr("Choisir une icône")}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 6 }}>
+          {(Object.keys(APP_ICONS) as AppIconKey[]).map((k) => (
+            <Press key={k} accessibilityLabel={tr(APP_ICONS[k].label)} onPress={() => setPick(k)} style={{ width: 76, alignItems: "center", gap: 4 }}>
+              <Image
+                source={APP_ICONS[k].image}
+                style={{ width: 64, height: 64, borderRadius: 15, borderWidth: 3, borderColor: pick === k ? colors.accent : "transparent" }}
+              />
+              <Text numberOfLines={2} style={{ color: pick === k ? colors.accent : colors.muted, fontSize: 10, textAlign: "center" }}>
+                {tr(APP_ICONS[k].label)}
+              </Text>
+            </Press>
+          ))}
+        </View>
+      </Card>
+      {pick !== "default" ? (
+        <Card>
+          <Text style={{ color: colors.fg, fontSize: 15, fontWeight: "700" }}>{tr("Dernier jour (facultatif)")}</Text>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>{tr("Après ce jour, l’icône normale revient toute seule. Laisse vide pour la garder jusqu’à ton prochain changement.")}</Text>
+          <TextInput
+            value={until}
+            onChangeText={setUntil}
+            placeholder={tr("AAAA-MM-JJ")}
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            keyboardType="numbers-and-punctuation"
+            style={{ marginTop: 6, borderRadius: 10, borderWidth: 1, borderColor: colors.hair, color: colors.fg, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 }}
+          />
+        </Card>
+      ) : null}
+      <Btn label={saving ? tr("Enregistrement…") : tr("Mettre cette icône")} disabled={saving} onPress={save} />
+      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
+        {tr("L’icône change quand la personne ouvre WIPP. Sur iPhone, un message du téléphone annonce le changement. Les versions de WIPP installées avant l’arrivée de ces icônes gardent l’icône normale.")}
+      </Text>
+    </>
+  );
+}
 
 function AuditTab() {
   const [rows, setRows] = useState<{ id: string; action: string; actor: string | null; target: string | null; createdAt: number }[] | null>(null);

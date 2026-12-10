@@ -33,6 +33,8 @@ type NativeShape = {
   stopScan: () => Promise<void>;
   startNfcShare: (uri: string) => Promise<{ ok: boolean; reason?: string }>;
   stopNfcShare: () => Promise<void>;
+  setAppIcon?: (key: string | null) => Promise<boolean>;
+  getAppIcon?: () => Promise<string>;
   canAdvertise: () => boolean;
   platformCapabilities: () => PlatformCapabilities;
   getBluetoothState: () => Promise<string>;
@@ -272,5 +274,24 @@ export async function uwbProbe(): Promise<UwbPermission> {
     return v === "granted" || v === "denied" || v === "unsupported" ? v : "unknown";
   } catch {
     return "unknown";
+  }
+}
+
+/** Home-screen icon: an event key shipped in the build, or null for the normal icon. False in older builds. */
+export async function setAppIcon(key: string | null): Promise<boolean> {
+  try {
+    return (await getNative()?.setAppIcon?.(key)) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Key of the icon currently on the home screen ("default" for the normal one), null in older builds. */
+export async function getAppIcon(): Promise<string | null> {
+  try {
+    const fn = getNative()?.getAppIcon;
+    return fn ? await fn() : null;
+  } catch {
+    return null;
   }
 }

@@ -434,6 +434,11 @@ export function AppShell() {
   // start again so the saved sign-in is found (instead of staying on the sign-in screen).
   // iPhone only (keychain locked): on Android, "active" also fires right after each reload while the
   // sign-in is still loading, so WIPP restarted in a loop (about every 2 s) and never opened.
+  // Event icon of the home screen (chosen in the admin panel).
+  useEffect(() => {
+    void import("../lib/app-icon").then((m) => m.startAppIconSync());
+  }, []);
+
   useEffect(() => {
     if (Platform.OS !== "ios") return;
     let prev = AppState.currentState;

@@ -262,6 +262,78 @@ export async function adminOpenReport(meId: string, reportId: string) {
   return content;
 }
 
+// ---------- Home-screen icon of the apps (admin only) ----------
+
+/** Icons shipped inside the builds (native/assets/icones-evenements). "default" is the normal icon. */
+export const APP_ICON_KEYS = [
+  "default",
+  "anneau",
+  "noel_neige",
+  "noel_boule",
+  "jour_de_lan",
+  "saint_valentin",
+  "femme_rouge",
+  "femme_violet",
+  "femme_hibiscus",
+  "paques",
+  "ramadan_aid",
+  "canada",
+  "cote_divoire",
+  "halloween",
+  "anniversaire",
+  "couronne",
+] as const;
+
+type AppIconSetting = { icon: string; until: string | null };
+
+async function readAppIcon(): Promise<AppIconSetting> {
+  const sql = await getSql();
+  const rows = await sql<{ value: { icon?: string; until?: string | null } | null }>`
+    select value from wipp_app_settings where key = 'app_icon' limit 1
+  `.catch(() => []);
+  const v = rows[0]?.value;
+  const icon = v?.icon && (APP_ICON_KEYS as readonly string[]).includes(v.icon) ? v.icon : "default";
+  return { icon, until: v?.until ?? null };
+}
+
+/** What every app asks at launch (public, no account needed): the icon to show right now. */
+export async function currentAppIcon(): Promise<{ icon: string }> {
+  const { icon, until } = await readAppIcon();
+  if (until && Date.parse(until) <= Date.now()) return { icon: "default" };
+  return { icon };
+}
+
+export async function adminAppIcon(meId: string) {
+  await assertStaff(meId, true);
+  const setting = await readAppIcon();
+  return { ...setting, live: (await currentAppIcon()).icon, icons: APP_ICON_KEYS };
+}
+
+/** `until`: last day the icon stays (YYYY-MM-DD, that whole day included), or empty for no end. */
+export async function adminSetAppIcon(meId: string, input: { icon?: string; until?: string | null }) {
+  await assertStaff(meId, true);
+  const icon = String(input.icon ?? "");
+  if (!(APP_ICON_KEYS as readonly string[]).includes(icon)) throw new WippHttpError(400, "invalid", "Icône inconnue.");
+  let until: string | null = null;
+  const day = String(input.until ?? "").trim();
+  if (day && icon !== "default") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) {
+      throw new WippHttpError(400, "invalid", "Date invalide (AAAA-MM-JJ).");
+    }
+    // End of that day everywhere on Earth (UTC-12), so nobody loses the icon before their own midnight.
+    until = new Date(Date.parse(`${day}T23:59:59Z`) + 12 * 3600 * 1000).toISOString();
+    if (Date.parse(until) <= Date.now()) throw new WippHttpError(400, "invalid", "Cette date est déjà passée.");
+  }
+  const sql = await getSql();
+  await sql`
+    insert into wipp_app_settings (key, value, updated_by)
+    values ('app_icon', ${JSON.stringify({ icon, until })}::jsonb, ${meId})
+    on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by
+  `;
+  await audit(meId, "app_icon_set", null, { icon, until });
+  return adminAppIcon(meId);
+}
+
 // ---------- Push notifications (admin only) ----------
 
 export async function adminPushTemplates(meId: string) {

@@ -197,6 +197,11 @@ export async function handleWippApi(request: Request): Promise<Response> {
       });
     }
 
+    // Event icon of the home screen (public: asked by every app at launch, even signed out).
+    if (method === "GET" && a === "app-icon") {
+      return json(await (await import("./admin")).currentAppIcon());
+    }
+
     // Wippmoji Studio (personal animated stickers).
     if (a === "wippmoji") {
       const me = await resolveSession(bearer(request));
@@ -945,6 +950,11 @@ export async function handleWippApi(request: Request): Promise<Response> {
       if (method === "GET" && b === "push" && c === "history") return json({ history: await adm.adminPushHistory(me.id) });
       if (method === "GET" && b === "audit") return json({ audit: await adm.adminAudit(me.id) });
       if (method === "GET" && b === "messages") return json({ messages: await adm.adminRecentMessages(me.id) });
+      if (method === "GET" && b === "app-icon") return json(await adm.adminAppIcon(me.id));
+      if (method === "PUT" && b === "app-icon") {
+        const body = await readBody<{ icon?: string; until?: string | null }>(request);
+        return json(await adm.adminSetAppIcon(me.id, body));
+      }
       if (method === "GET" && b === "phone") return json(await adm.adminMyPhone(me.id));
       if (method === "PUT" && b === "phone") {
         const body = await readBody<{ phone?: string }>(request);
