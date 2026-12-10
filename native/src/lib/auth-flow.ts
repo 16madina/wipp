@@ -1,5 +1,5 @@
 import { tr } from "./tr";
-import { confirmSmsCode, currentFirebaseUser, explainSmsError, hasPendingSms, sendSmsCode, signInWithServerToken, signOutFirebase, toE164 } from "./firebase-phone";
+import { confirmSmsCode, currentFirebaseUser, explainSmsError, hasPendingSms, sendSmsCode, signInWithServerToken, signOutFirebase, toE164, waitForFirebaseUser } from "./firebase-phone";
 import { WIPP_WEB_ORIGIN } from "./firebase-config";
 import { clearLinkedSession } from "./firebase-linked-session";
 import { demoMe } from "./seed";
@@ -12,9 +12,22 @@ export { toE164 };
 type Pending = {
   phone: string;
   mode: AuthMode;
-  /** "termii": code sent by the WIPP server (Africa), checked by the server. */
+  /** "termii": code sent by the WIPP server (Twilio Verify), checked by the server. */
   via?: "firebase" | "termii";
+  /** Country chosen on the phone screen (kept so a restart can reopen the profile screen). */
+  country?: string;
 };
+
+/**
+ * Twilio accepts a code only once. After that, the Firebase sign-in for this number is the proof.
+ * Without this, a second tap on « Continuer » (or a restart) asked Twilio again → « Code expiré ».
+ */
+let approved: { phone: string; token: string; at: number } | null = null;
+
+async function alreadyVerified(phone: string) {
+  const user = currentFirebaseUser() ?? (await waitForFirebaseUser().catch(() => null));
+  return Boolean(phone && user?.phoneNumber === phone);
+}
 
 export type CodeChannel = "sms" | "whatsapp" | "voice";
 type OtpConfig = { enabled: boolean; prefixes: string[]; whatsapp: boolean; voice: boolean };
@@ -68,12 +81,17 @@ export function setVerifiedSignup(value: { phone: string }) {
   verifiedSignup = value;
 }
 export function getVerifiedSignup() {
-  return verifiedSignup;
+  if (verifiedSignup) return verifiedSignup;
+  // Lost (e.g. WIPP restarted): the Firebase sign-in with this number already proves the code was right.
+  const phone = currentFirebaseUser()?.phoneNumber;
+  return phone ? { phone } : null;
 }
 
-export async function startPhoneCode(rawPhone: string, mode: AuthMode, channel?: CodeChannel): Promise<string | null> {
+export async function startPhoneCode(rawPhone: string, mode: AuthMode, channel?: CodeChannel, country?: string): Promise<string | null> {
   const phone = toE164(rawPhone);
   if (!phone) return tr("Numéro invalide. Vérifie l'indicatif et le numéro.");
+  country ??= pending?.phone === phone ? pending.country : undefined;
+  approved = null;
   // Twilio Verify through the WIPP server (SMS first, else a voice call); Firebase SMS only when it is off.
   const channels = await codeChannelsFor(phone);
   if (channels.length) {
@@ -81,7 +99,7 @@ export async function startPhoneCode(rawPhone: string, mode: AuthMode, channel?:
       const sent = await otpCall<{ channel?: CodeChannel }>("send", { phone, channel: channel ?? channels[0] });
       // The server may switch WhatsApp to SMS when WhatsApp fails.
       lastChannel = sent.channel ?? channel ?? channels[0];
-      pending = { phone, mode, via: "termii" };
+      pending = { phone, mode, via: "termii", country };
       rememberPending();
       return null;
     } catch (err) {
@@ -90,7 +108,7 @@ export async function startPhoneCode(rawPhone: string, mode: AuthMode, channel?:
   }
   try {
     await sendSmsCode(phone);
-    pending = { phone, mode, via: "firebase" };
+    pending = { phone, mode, via: "firebase", country };
     return null;
   } catch (err) {
     console.warn("[wipp] sms send failed", err);
@@ -112,11 +130,18 @@ export function pendingMode(): AuthMode | null {
 
 export async function verifyPhoneCode(code: string): Promise<{ phone: string } | { error: string }> {
   if (!pending) return { error: tr("Code expiré. Renvoie un nouveau code.") };
+  // Code already accepted for this number (second tap, or WIPP restarted): do not check it again.
+  if (await alreadyVerified(pending.phone)) return { phone: pending.phone };
   if (pending.via === "termii") {
     try {
-      const { token } = await otpCall<{ token: string }>("verify", { phone: pending.phone, code });
+      // Accepted by Twilio but the Firebase sign-in failed (network…): retry with the same token (valid 1 h).
+      let token = approved?.phone === pending.phone && Date.now() - approved.at < 50 * 60_000 ? approved.token : null;
+      if (!token) {
+        token = (await otpCall<{ token: string }>("verify", { phone: pending.phone, code })).token;
+        approved = { phone: pending.phone, token, at: Date.now() };
+      }
       await signInWithServerToken(token);
-      if (!currentFirebaseUser()) return { error: tr("Code incorrect ou expiré.") };
+      if (!currentFirebaseUser()) return { error: tr("Connexion impossible. Appuie de nouveau sur « Continuer ».") };
       return { phone: pending.phone };
     } catch (err) {
       return { error: err instanceof Error ? err.message : tr("Code incorrect ou expiré.") };
@@ -149,24 +174,44 @@ function rememberPending() {
     .catch(() => undefined);
 }
 
-/** After the app was closed while waiting for a code: restores it when it is less than 10 minutes old. */
-export async function restorePendingCode(): Promise<boolean> {
-  if (pending) return true;
+/**
+ * After the app was closed during sign-up / sign-in (called only when this number has no WIPP account yet):
+ * - code already accepted (Firebase signed in with this number, less than a day ago): « profile », the profile screen;
+ * - code still waiting (less than 10 minutes): « code », the code screen;
+ * - otherwise null.
+ */
+export async function restorePendingCode(): Promise<{ screen: "code" | "profile"; phone: string; country?: string } | null> {
   try {
     const S = await import("expo-secure-store");
     const raw = await S.getItemAsync(PENDING_KEY);
-    if (!raw) return false;
-    const saved = JSON.parse(raw) as Pending & { channel?: CodeChannel | null; at: number };
-    if (saved.via !== "termii" || Date.now() - saved.at > 10 * 60_000) {
-      await S.deleteItemAsync(PENDING_KEY);
-      return false;
+    const saved = raw ? (JSON.parse(raw) as Pending & { channel?: CodeChannel | null; at: number }) : null;
+    const current = pending ?? saved;
+    if (!current?.phone) return null;
+    const age = saved ? Date.now() - saved.at : 0;
+    if (age < 24 * 3600_000 && (await alreadyVerified(current.phone))) {
+      // The code was accepted before the restart: never ask for it again, finish the profile.
+      pending = { phone: current.phone, mode: "signup", via: current.via, country: current.country };
+      verifiedSignup = { phone: current.phone };
+      return { screen: "profile", phone: current.phone, country: current.country };
     }
-    pending = { phone: saved.phone, mode: saved.mode, via: "termii" };
+    if (pending) return { screen: "code", phone: pending.phone, country: pending.country };
+    if (!saved || saved.via !== "termii" || age > 10 * 60_000) {
+      await S.deleteItemAsync(PENDING_KEY);
+      return null;
+    }
+    pending = { phone: saved.phone, mode: saved.mode, via: "termii", country: saved.country };
     lastChannel = saved.channel ?? null;
-    return true;
+    return { screen: "code", phone: saved.phone, country: saved.country };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** « Se connecter » with a number that has no account yet (code already accepted): continue as a sign-up. */
+export function continueAsSignup(phone: string) {
+  if (pending) pending = { ...pending, mode: "signup" };
+  verifiedSignup = { phone };
+  rememberPending();
 }
 
 export function clearPending() {

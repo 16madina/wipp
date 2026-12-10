@@ -459,12 +459,23 @@ export function AppShell() {
     if (firebaseUser || s.onboarded) {
       if (!name || name === "splash" || AUTH.has(name)) s.goTab("chats");
     } else if (!s.stack.length || name === "splash") {
-      // Came back while waiting for a sign-in code: reopen the code screen.
+      // Came back while waiting for a sign-in code: reopen the code screen,
+      // or the profile screen when the code was already accepted (never ask for a used code again).
       void import("../lib/auth-flow").then(async ({ restorePendingCode }) => {
         const back = await restorePendingCode();
         const now = useWippStore.getState();
         if (now.stack.at(-1)?.name && now.stack.at(-1)?.name !== "splash") return;
-        now.replace(back ? { name: "sms-reference" } : { name: "onboarding" });
+        if (back) {
+          useWippStore.setState((st) => ({
+            pendingSignup: {
+              ...st.pendingSignup,
+              phone: back.phone,
+              country: back.country ?? st.pendingSignup.country,
+              ...(back.screen === "profile" ? { mode: "signup" as const } : {}),
+            },
+          }));
+        }
+        now.replace(back ? { name: back.screen === "profile" ? "profile-reference" : "sms-reference" } : { name: "onboarding" });
       });
     }
   }, [introDone, authReady, firebaseUser]);

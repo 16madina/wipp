@@ -1,0 +1,3 @@
+2351|Could not sign in. Tap « Continue » again.
+2352|Welcome to WIPP
+2353|This number doesn’t have an account yet. Create your profile to get started.
