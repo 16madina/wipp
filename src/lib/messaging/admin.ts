@@ -286,7 +286,27 @@ export const APP_ICON_KEYS = [
 
 type AppIconSetting = { icon: string; until: string | null };
 
+// Created here as well as in migration 0076: the Vercel build does not run the migrations.
+let appSettingsReady: Promise<void> | null = null;
+function ensureAppSettings() {
+  appSettingsReady ??= (async () => {
+    const sql = await getSql();
+    await sql`create table if not exists wipp_app_settings (
+      key text primary key,
+      value jsonb not null default '{}'::jsonb,
+      updated_at timestamptz not null default now(),
+      updated_by text
+    )`;
+    await sql`alter table wipp_app_settings enable row level security`;
+  })().catch((err) => {
+    appSettingsReady = null;
+    throw err;
+  });
+  return appSettingsReady;
+}
+
 async function readAppIcon(): Promise<AppIconSetting> {
+  await ensureAppSettings().catch(() => undefined);
   const sql = await getSql();
   const rows = await sql<{ value: { icon?: string; until?: string | null } | null }>`
     select value from wipp_app_settings where key = 'app_icon' limit 1
@@ -324,6 +344,7 @@ export async function adminSetAppIcon(meId: string, input: { icon?: string; unti
     until = new Date(Date.parse(`${day}T23:59:59Z`) + 12 * 3600 * 1000).toISOString();
     if (Date.parse(until) <= Date.now()) throw new WippHttpError(400, "invalid", "Cette date est déjà passée.");
   }
+  await ensureAppSettings();
   const sql = await getSql();
   await sql`
     insert into wipp_app_settings (key, value, updated_by)

@@ -191,6 +191,8 @@ async function pushCallTo(tokens: { token: string; platform: string; kind: strin
   return out;
 }
 
+let pushReportColumn: Promise<void> | null = null;
+
 /** Keeps the push result on the call (best effort: the column comes with migration 0075). */
 async function savePushReport(callId: string, report: PushReport | null) {
   if (!report) return;
@@ -200,9 +202,15 @@ async function savePushReport(callId: string, report: PushReport | null) {
   }
   try {
     const sql = await getSql();
+    // The Vercel build does not run the migrations: add the column of 0075 here, once per server start.
+    pushReportColumn ??= sql`alter table wipp_call_invites add column if not exists push_report text`.then(
+      () => undefined,
+      () => undefined,
+    );
+    await pushReportColumn;
     await sql`update wipp_call_invites set push_report = ${line} where id = ${callId}`;
   } catch {
-    /* migration 0075 not applied yet */
+    /* best effort */
   }
 }
 
