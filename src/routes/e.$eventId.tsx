@@ -46,7 +46,11 @@ function EventLinkLanding() {
           Télécharger sur Google Play
         </a>
       ) : null}
-      {isIOS ? <p style={{ color: "#8b93a7", fontSize: 13 }}>WIPP arrive bientôt sur l’App Store.</p> : null}
+      {isIOS || !isAndroid ? (
+        <a href="https://apps.apple.com/app/wipp-messenger/id6815072465" style={{ color: "#ffd84d" }}>
+          Télécharger sur l’App Store
+        </a>
+      ) : null}
     </main>
   );
 }

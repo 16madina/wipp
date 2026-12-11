@@ -16,6 +16,7 @@ import { Route as DeleteAccountRouteImport } from './routes/delete-account'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SiteRouteImport } from './routes/site'
 import { Route as SupportRouteImport } from './routes/support'
+import { Route as TelechargerRouteImport } from './routes/telecharger'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as CTokenRouteImport } from './routes/c.$token'
 import { Route as EEventIdRouteImport } from './routes/e.$eventId'
@@ -57,6 +58,11 @@ const SiteRoute = SiteRouteImport.update({
 const SupportRoute = SupportRouteImport.update({
   id: '/support',
   path: '/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TelechargerRoute = TelechargerRouteImport.update({
+  id: '/telecharger',
+  path: '/telecharger',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermsRoute = TermsRouteImport.update({
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/site': typeof SiteRoute
   '/support': typeof SupportRoute
+  '/telecharger': typeof TelechargerRoute
   '/terms': typeof TermsRoute
   '/c/$token': typeof CTokenRoute
   '/e/$eventId': typeof EEventIdRoute
@@ -119,6 +126,7 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/site': typeof SiteRoute
   '/support': typeof SupportRoute
+  '/telecharger': typeof TelechargerRoute
   '/terms': typeof TermsRoute
   '/c/$token': typeof CTokenRoute
   '/e/$eventId': typeof EEventIdRoute
@@ -136,6 +144,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/site': typeof SiteRoute
   '/support': typeof SupportRoute
+  '/telecharger': typeof TelechargerRoute
   '/terms': typeof TermsRoute
   '/c/$token': typeof CTokenRoute
   '/e/$eventId': typeof EEventIdRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/site'
     | '/support'
+    | '/telecharger'
     | '/terms'
     | '/c/$token'
     | '/e/$eventId'
@@ -170,6 +180,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/site'
     | '/support'
+    | '/telecharger'
     | '/terms'
     | '/c/$token'
     | '/e/$eventId'
@@ -186,6 +197,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/site'
     | '/support'
+    | '/telecharger'
     | '/terms'
     | '/c/$token'
     | '/e/$eventId'
@@ -203,6 +215,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   SiteRoute: typeof SiteRoute
   SupportRoute: typeof SupportRoute
+  TelechargerRoute: typeof TelechargerRoute
   TermsRoute: typeof TermsRoute
   CTokenRoute: typeof CTokenRoute
   EEventIdRoute: typeof EEventIdRoute
@@ -261,6 +274,13 @@ declare module '@tanstack/react-router' {
       path: '/support'
       fullPath: '/support'
       preLoaderRoute: typeof SupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/telecharger': {
+      id: '/telecharger'
+      path: '/telecharger'
+      fullPath: '/telecharger'
+      preLoaderRoute: typeof TelechargerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terms': {
@@ -323,6 +343,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   SiteRoute: SiteRoute,
   SupportRoute: SupportRoute,
+  TelechargerRoute: TelechargerRoute,
   TermsRoute: TermsRoute,
   CTokenRoute: CTokenRoute,
   EEventIdRoute: EEventIdRoute,
