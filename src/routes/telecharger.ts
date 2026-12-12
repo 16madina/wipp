@@ -17,25 +17,25 @@ const PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Télécharger WIPP</title>
+<title>Télécharge WIPP</title>
 <meta name="description" content="Télécharge WIPP Messenger sur iPhone et Android.">
 <style>
-  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;background:#020a22;color:#f7f9fc;font-family:system-ui,-apple-system,sans-serif;text-align:center}
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;background:#000;color:#f7f9fc;font-family:system-ui,-apple-system,sans-serif;text-align:center}
   img{width:180px;height:auto}
   h1{margin:8px 0 0;font-size:28px}
   p{margin:0;color:#8b93a7;max-width:340px;line-height:1.5}
   .row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:12px}
-  a{display:inline-block;min-width:200px;padding:14px 22px;border-radius:14px;font-weight:700;text-decoration:none;background:#ffd84d;color:#0b1220}
+  a{display:inline-block;min-width:220px;padding:18px 26px;border-radius:16px;font-size:18px;font-weight:700;text-decoration:none;background:#ffd84d;color:#000}
   a.alt{background:transparent;color:#ffd84d;border:1px solid #ffd84d}
 </style>
 </head>
 <body>
 <img src="/wipp-logo.png" alt="WIPP" onerror="this.remove()">
-<h1>Télécharger WIPP</h1>
+<h1>Télécharge WIPP</h1>
 <p>Messages, appels et directs, sans donner ton numéro. Ouvre cette page sur ton téléphone, ou choisis ton magasin.</p>
 <div class="row">
-  <a href="${APP_STORE}">App Store (iPhone)</a>
-  <a class="alt" href="${PLAY_STORE}">Google Play (Android)</a>
+  <a href="${APP_STORE}">App Store</a>
+  <a class="alt" href="${PLAY_STORE}">Google Play</a>
 </div>
 </body>
 </html>`;
