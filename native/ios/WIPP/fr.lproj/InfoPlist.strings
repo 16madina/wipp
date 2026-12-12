@@ -7,3 +7,4 @@
 "NSMotionUsageDescription" = "WIPP utilise le mouvement de ton téléphone uniquement lorsque tu utilises WIPP Touch, afin de détecter le rapprochement avec un autre appareil.";
 "NSMicrophoneUsageDescription" = "WIPP utilise le micro pour les appels, les directs (WIPP Conférence), les messages vocaux et les vidéos.";
 "NSFaceIDUsageDescription" = "WIPP utilise Face ID pour ouvrir WIPP Privé et tes conversations verrouillées sur cet appareil.";
+"NSUserTrackingUsageDescription" = "Cela nous permet de mesurer l'efficacité de nos publicités et de te proposer une meilleure expérience.";
