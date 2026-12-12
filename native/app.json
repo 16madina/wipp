@@ -335,7 +335,7 @@
         "react-native-fbsdk-next",
         {
           "appID": "2123054075015205",
-          "clientToken": "CLIENT_TOKEN_A_REMPLIR",
+          "clientToken": "b457628627162d5a22ab57baba4f7d6c",
           "displayName": "WIPP Messenger",
           "scheme": "fb2123054075015205",
           "isAutoInitEnabled": true,

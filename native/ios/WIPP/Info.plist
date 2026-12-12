@@ -57,7 +57,7 @@
 	<key>FacebookAutoLogAppEventsEnabled</key>
 	<true/>
 	<key>FacebookClientToken</key>
-	<string>CLIENT_TOKEN_A_REMPLIR</string>
+	<string>b457628627162d5a22ab57baba4f7d6c</string>
 	<key>FacebookDisplayName</key>
 	<string>WIPP Messenger</string>
 	<key>LSApplicationQueriesSchemes</key>
