@@ -60,12 +60,15 @@ export async function signupPhone(input: {
   country: string;
   avatar?: string;
 }): Promise<AuthResult> {
-  return linkProfile({
+  const result = await linkProfile({
     mode: "signup",
     username: input.username,
     firstName: input.firstName,
     lastName: input.lastName,
   });
+  // Ad measurement (Meta): one « CompleteRegistration » per account really created.
+  if (result.ok) void import("./meta-ads").then((m) => m.logMetaRegistration("phone"));
+  return result;
 }
 
 export async function signinOtp(): Promise<AuthResult> {

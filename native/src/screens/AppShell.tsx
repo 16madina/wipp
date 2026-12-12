@@ -439,6 +439,11 @@ export function AppShell() {
     void import("../lib/app-icon").then((m) => m.startAppIconSync());
   }, []);
 
+  // Meta SDK (ad installs): Apple's tracking question at the first launch, then the SDK starts.
+  useEffect(() => {
+    void import("../lib/meta-ads").then((m) => m.startMetaAds());
+  }, []);
+
   useEffect(() => {
     if (Platform.OS !== "ios") return;
     let prev = AppState.currentState;

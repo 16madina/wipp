@@ -32,6 +32,11 @@
         "NSContactsUsageDescription": "WIPP can read your contacts to find friends who are already on WIPP, for example to suggest them when you start a new chat. Nothing is sent without your consent.",
         "NSMotionUsageDescription": "WIPP uses your phone’s motion only while you use WIPP Touch, to detect that you are bringing it close to another device to exchange contacts.",
         "NSNearbyInteractionUsageDescription": "WIPP Touch measures the distance to the other phone, only while WIPP Touch is open, to confirm that you are side by side before exchanging contacts.",
+        "NSUserTrackingUsageDescription": "This lets us measure how well our ads work and give you a better experience.",
+        "SKAdNetworkItems": [
+          { "SKAdNetworkIdentifier": "v9wttpbfk9.skadnetwork" },
+          { "SKAdNetworkIdentifier": "n38lu8286q.skadnetwork" }
+        ],
         "NSUserActivityTypes": [
           "$(PRODUCT_BUNDLE_IDENTIFIER).expo.index_route",
           "INSendMessageIntent"
@@ -46,7 +51,7 @@
         "tinted": "./assets/brand/adaptive-monochrome.png"
       },
       "privacyManifests": {
-        "NSPrivacyTracking": false,
+        "NSPrivacyTracking": true,
         "NSPrivacyCollectedDataTypes": [
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePhoneNumber",
@@ -325,7 +330,26 @@
       "./plugins/withWippNotificationService",
       "./plugins/withWippBroadcast",
       "./plugins/withWippAndroidBootFix",
-      "./plugins/withWippAppIcons"
+      "./plugins/withWippAppIcons",
+      [
+        "react-native-fbsdk-next",
+        {
+          "appID": "2123054075015205",
+          "clientToken": "CLIENT_TOKEN_A_REMPLIR",
+          "displayName": "WIPP Messenger",
+          "scheme": "fb2123054075015205",
+          "isAutoInitEnabled": true,
+          "autoLogAppEventsEnabled": true,
+          "advertiserIDCollectionEnabled": true,
+          "iosUserTrackingPermission": "This lets us measure how well our ads work and give you a better experience."
+        }
+      ],
+      [
+        "expo-tracking-transparency",
+        {
+          "userTrackingPermission": "This lets us measure how well our ads work and give you a better experience."
+        }
+      ]
     ],
     "web": {
       "favicon": "./assets/brand/favicon-48.png"
